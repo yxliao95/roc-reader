@@ -3,9 +3,12 @@
   const $ = id => document.getElementById(id);
   const names = ['左下角', '右上角'];
   const colors = ['#bc763a', '#6283b2'];
-  const state = { image: null, filename: '', width: 0, height: 0, anchors: [null, null], active: -1, calibration: null, points: [], nextId: 1, scale: 1, fit: true, hover: null, selected: null, loading: false, pinPlacing: false, pinnedLenses: [], nextLensId: 1 };
+  const state = { image: null, filename: '', width: 0, height: 0, anchors: [null, null], active: -1, calibration: null, points: [], nextId: 1, scale: 1, fit: true, hover: null, selected: null, loading: false, pinPlacing: false, pinnedLenses: [], nextLensId: 1, snapEnabled: true };
   let imageURL = null, imageBlob = null, toastTimer, frame;
   const overlay = $('overlay'), ctx = overlay.getContext('2d'), viewport = $('viewport'), viewerStage = $('viewerStage');
+  const sampleCanvas = document.createElement('canvas');
+  const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+  let snapReadable = true, rawPointer = null, altHeld = false;
   const anchorButtons = [];
   const lensNodes = new Map();
   let lensDrag = null;
@@ -34,7 +37,10 @@
     const ready = usable(), hasImage = !!state.image;
     $('calibrateButton').disabled = !hasImage || state.loading;
     $('calibrateButton').textContent = state.active >= 0 ? '退出校准（Esc）' : ready ? '重新校准 · 点击左下角和右上角' : '开始校准 · 点击左下角和右上角';
-    ['zoomIn', 'zoomOut', 'fitButton', 'magnifierButton', 'magnifierZoom'].forEach(id => { $(id).disabled = !hasImage || state.loading; });
+    ['zoomIn', 'zoomOut', 'fitButton', 'magnifierButton', 'magnifierZoom', 'snapButton'].forEach(id => { $(id).disabled = !hasImage || state.loading; });
+    $('snapButton').setAttribute('aria-pressed', String(state.snapEnabled));
+    $('snapButton').classList.toggle('active', state.snapEnabled);
+    $('snapButton').title = '吸附到附近原图线条（约 8 个屏幕像素，最多 24 个原图像素）；按住 Alt 临时关闭';
     $('xMeaning').disabled = $('curveLabel').disabled = $('projectName').disabled = state.loading;
     $('saveProjectButton').disabled = !hasImage || state.loading;
     $('loadProjectButton').disabled = $('projectInput').disabled = state.loading;
@@ -123,17 +129,17 @@
       painter.setLineDash([]);
     }
     state.anchors.forEach((p, i) => {
-      if (!p) return; const q = screen(p); painter.strokeStyle = colors[i]; painter.fillStyle = '#fff'; painter.lineWidth = 1.5;
-      painter.beginPath(); painter.arc(q.x, q.y, 4, 0, Math.PI * 2); painter.fill(); painter.stroke();
+      if (!p) return; const q = screen(p); painter.strokeStyle = colors[i]; painter.lineWidth = 1.5;
+      painter.beginPath(); painter.arc(q.x, q.y, 4, 0, Math.PI * 2); painter.stroke();
       painter.fillStyle = colors[i]; painter.font = 'bold 10px sans-serif'; painter.fillText(i === 0 ? '(0, 0)' : '(1, 1)', q.x + 7, q.y + (i === 0 ? 17 : -8));
     });
     state.points.forEach(p => {
-      const q = screen(p), result = readPoint(p); painter.fillStyle = result?.valid ? '#267c59' : '#b5663c'; painter.strokeStyle = '#fff'; painter.lineWidth = 1.8;
-      painter.beginPath(); painter.arc(q.x, q.y, p.id === state.selected ? 5 : 4, 0, Math.PI * 2); painter.fill(); painter.stroke();
+      const q = screen(p), result = readPoint(p); painter.fillStyle = result?.valid ? '#267c59' : '#b5663c'; painter.strokeStyle = painter.fillStyle; painter.lineWidth = 1.8;
+      painter.beginPath(); painter.arc(q.x, q.y, p.id === state.selected ? 5 : 4, 0, Math.PI * 2); painter.stroke();
       painter.font = 'bold 10px sans-serif'; painter.strokeStyle = '#fff'; painter.lineWidth = 3; painter.strokeText(`P${p.id}`, q.x + 8, q.y - 8); painter.fillText(`P${p.id}`, q.x + 8, q.y - 8);
     });
     if (state.hover) {
-      const q = screen(state.hover); painter.strokeStyle = '#397f63aa'; painter.lineWidth = 1; painter.setLineDash([4, 4]); painter.beginPath(); painter.moveTo(q.x, 0); painter.lineTo(q.x, height); painter.moveTo(0, q.y); painter.lineTo(width, q.y); painter.stroke(); painter.setLineDash([]);
+      const q = screen(state.hover); painter.strokeStyle = '#397f63aa'; painter.lineWidth = 1; painter.setLineDash([4, 4]); painter.beginPath(); painter.moveTo(q.x, 0); painter.lineTo(q.x, q.y - 6); painter.moveTo(q.x, q.y + 6); painter.lineTo(q.x, height); painter.moveTo(0, q.y); painter.lineTo(q.x - 6, q.y); painter.moveTo(q.x + 6, q.y); painter.lineTo(width, q.y); painter.stroke(); painter.setLineDash([]);
       painter.beginPath(); painter.arc(q.x, q.y, 5, 0, Math.PI * 2); painter.strokeStyle = '#286b51'; painter.stroke();
     }
   }
@@ -142,12 +148,39 @@
     return { x: (event.clientX - rect.left) / state.scale, y: (event.clientY - rect.top) / state.scale };
   }
   const inside = p => p.x >= 0 && p.y >= 0 && p.x <= state.width && p.y <= state.height;
+  function resetSnapSampling() {
+    // Sample only a small patch from the original image, never from overlays or labels.
+    sampleCanvas.width = 1; sampleCanvas.height = 1; snapReadable = true; rawPointer = null;
+  }
+  function resolvePointer(point, bypass = false) {
+    if (!state.snapEnabled || bypass || state.pinPlacing || !snapReadable) return { point, snapped: false };
+    const radius = Math.min(24, Math.max(2, 8 / state.scale)), padding = Math.ceil(radius) + 8;
+    const left = Math.max(0, Math.floor(point.x) - padding), top = Math.max(0, Math.floor(point.y) - padding);
+    const width = Math.min(state.width - left, padding * 2 + 1), height = Math.min(state.height - top, padding * 2 + 1);
+    try {
+      sampleCanvas.width = width; sampleCanvas.height = height;
+      sampleContext.drawImage(state.image, left, top, width, height, 0, 0, width, height);
+      const image = sampleContext.getImageData(0, 0, width, height);
+      const accept = p => state.active >= 0 || !usable() || readPoint({ x: p.x + left, y: p.y + top }).valid;
+      const hit = ROCSnap.find(image, { x: point.x - left, y: point.y - top }, radius, accept);
+      if (hit) return { point: { x: hit.x + left, y: hit.y + top }, snapped: true };
+    } catch {
+      snapReadable = false; toast('此图片无法读取像素用于吸附，仍可手动选点。', true);
+    }
+    return { point, snapped: false };
+  }
+  function previewPointer() {
+    if (!rawPointer || !state.image || state.loading) return;
+    const resolved = resolvePointer(rawPointer, altHeld);
+    state.hover = resolved.point;
+    $('positionLabel').textContent = `原图像素 x ${state.hover.x.toFixed(1)} · y ${state.hover.y.toFixed(1)}${resolved.snapped ? ' · 已吸附' : altHeld ? ' · Alt 自由选点' : ''}`;
+    draw(); showReadout(state.hover); showMagnifier(state.hover);
+  }
   function movePointer(event) {
     if (!state.image || state.loading) return;
     const point = pointFromEvent(event); if (!inside(point)) return;
-    state.hover = point;
-    $('positionLabel').textContent = `原图像素 x ${point.x.toFixed(1)} · y ${point.y.toFixed(1)}`;
-    cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { draw(); showReadout(point); showMagnifier(point); });
+    rawPointer = point; altHeld = event.altKey;
+    cancelAnimationFrame(frame); frame = requestAnimationFrame(previewPointer);
   }
   function paintLens(canvas, point, live = false) {
     const m = canvas.getContext('2d'), zoom = Number($('magnifierZoom').value);
@@ -232,7 +265,7 @@
     toast(`固定镜 ${state.nextLensId - 1} 已添加；可再次点击按钮继续添加。`);
   }
   function leavePointer() {
-    cancelAnimationFrame(frame); state.hover = null; $('magnifier').hidden = true; draw(); showReadout(selectedPoint()); $('positionLabel').textContent = '图像坐标 —';
+    cancelAnimationFrame(frame); rawPointer = null; state.hover = null; $('magnifier').hidden = true; draw(); showReadout(selectedPoint()); $('positionLabel').textContent = '图像坐标 —';
   }
   function recordPoint(point) {
     if (!state.image || state.loading || !inside(point)) return;
@@ -321,7 +354,7 @@
         image: { filename: state.filename, width: state.width, height: state.height },
         calibration: { method: 'two_corners', xAxisMeaning: $('xMeaning').value, anchors: state.anchors.map(p => p ? { ...p } : null), activeAnchor: state.active },
         points: state.points.map(p => ({ ...p, result: readPoint(p) })),
-        view: { scale: state.scale, fit: state.fit, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, selected: state.selected, curveLabel: $('curveLabel').value, magnifierZoom: Number($('magnifierZoom').value), pinnedLenses: state.pinnedLenses.map(p => ({ ...p })) }
+        view: { scale: state.scale, fit: state.fit, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, selected: state.selected, curveLabel: $('curveLabel').value, magnifierZoom: Number($('magnifierZoom').value), snapEnabled: state.snapEnabled, pinnedLenses: state.pinnedLenses.map(p => ({ ...p })) }
       };
       const blob = new Blob([imageBlob], { type: /\.svg$/i.test(state.filename) || /svg/i.test(imageBlob.type) ? 'image/svg+xml' : 'image/png' });
       snapshot.image.dataUrl = await blobDataURL(blob);
@@ -361,7 +394,7 @@
       state.filename = project.image.filename; state.width = project.image.width; state.height = project.image.height;
       state.anchors = project.calibration.anchors; state.active = project.calibration.activeAnchor;
       state.points = project.points; state.nextId = Math.max(0, ...state.points.map(p => p.id)) + 1; state.selected = project.view.selected;
-      state.hover = null; state.pinPlacing = false; state.pinnedLenses = project.view.pinnedLenses; state.nextLensId = Math.max(0, ...state.pinnedLenses.map(p => p.id)) + 1; state.fit = project.view.fit;
+      state.hover = null; state.pinPlacing = false; state.pinnedLenses = project.view.pinnedLenses; state.nextLensId = Math.max(0, ...state.pinnedLenses.map(p => p.id)) + 1; state.fit = project.view.fit; state.snapEnabled = project.view.snapEnabled; resetSnapSampling();
       $('xMeaning').value = project.calibration.xAxisMeaning; $('curveLabel').value = project.view.curveLabel; $('magnifierZoom').value = String(project.view.magnifierZoom);
       $('rocImage').src = imageURL; $('imageSurface').hidden = false; $('emptyState').hidden = true;
       $('uploadTitle').textContent = $('uploadTitle').title = state.filename;
@@ -436,7 +469,7 @@
       }
       if (imageURL) URL.revokeObjectURL(imageURL); imageURL = frozen.url; imageBlob = frozen.blob;
       state.image = frozen.img; state.filename = file.name || '粘贴的图片'; state.width = frozen.img.naturalWidth; state.height = frozen.img.naturalHeight;
-      state.anchors = [null, null]; state.active = -1; state.points = []; state.selected = null; state.nextId = 1; state.hover = null; state.fit = true; state.pinPlacing = false; state.pinnedLenses = []; state.nextLensId = 1;
+      state.anchors = [null, null]; state.active = -1; state.points = []; state.selected = null; state.nextId = 1; state.hover = null; state.fit = true; state.pinPlacing = false; state.pinnedLenses = []; state.nextLensId = 1; resetSnapSampling();
       // A new image may use different axes: reset assumptions and require calibration again.
       $('xMeaning').value = 'fpr';
       $('rocImage').src = imageURL; $('imageSurface').hidden = false; $('emptyState').hidden = true;
@@ -510,6 +543,7 @@
       p.height = Math.min(viewerStage.clientHeight - p.top, p.height + direction[1]); renderPinnedMagnifier();
     });
   }
+  $('snapButton').addEventListener('click', () => { state.snapEnabled = !state.snapEnabled; updateUI(); previewPointer(); });
   $('xMeaning').addEventListener('change', refreshCalibration);
   $('zoomIn').addEventListener('click', () => { state.fit = false; leavePointer(); applyScale(state.scale * 1.3); });
   $('zoomOut').addEventListener('click', () => { state.fit = false; leavePointer(); applyScale(state.scale / 1.3); });
@@ -518,15 +552,22 @@
   viewport.addEventListener('scroll', () => { leavePointer(); });
   overlay.addEventListener('pointermove', movePointer);
   overlay.addEventListener('pointerleave', leavePointer);
-  overlay.addEventListener('click', event => { overlay.focus({ preventScroll: true }); recordPoint(pointFromEvent(event)); });
+  overlay.addEventListener('click', event => {
+    if (state.loading || !state.image) return;
+    overlay.focus({ preventScroll: true }); rawPointer = pointFromEvent(event); altHeld = event.altKey;
+    cancelAnimationFrame(frame); previewPointer(); recordPoint(state.hover);
+  });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Enter' && state.hover) { event.preventDefault(); recordPoint(state.hover); return; }
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!direction || !state.image) return;
-    event.preventDefault(); const point = state.hover || selectedPoint() || { x: state.width / 2, y: state.height / 2 }, step = event.shiftKey ? 10 : 1;
+    event.preventDefault(); cancelAnimationFrame(frame); rawPointer = null; const point = state.hover || selectedPoint() || { x: state.width / 2, y: state.height / 2 }, step = event.shiftKey ? 10 : 1;
     state.hover = { x: Math.max(0, Math.min(state.width, point.x + direction[0] * step)), y: Math.max(0, Math.min(state.height, point.y + direction[1] * step)) };
     $('positionLabel').textContent = `原图像素 x ${state.hover.x.toFixed(1)} · y ${state.hover.y.toFixed(1)}`; draw(); showReadout(state.hover); showMagnifier(state.hover);
   });
+  document.addEventListener('keydown', event => { if (event.key === 'Alt') { altHeld = true; previewPointer(); } });
+  document.addEventListener('keyup', event => { if (event.key === 'Alt') { altHeld = false; previewPointer(); } });
+  window.addEventListener('blur', () => { altHeld = false; leavePointer(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') { if (state.pinPlacing) state.pinPlacing = false; else state.active = -1; leavePointer(); updateUI(); } });
   $('undoButton').addEventListener('click', () => { state.points.pop(); afterDelete(); });
   $('clearButton').addEventListener('click', () => { if (confirm('清空当前图片的所有选点记录？坐标校准将保留。')) { state.points = []; afterDelete(); } });

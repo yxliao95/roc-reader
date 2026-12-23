@@ -36,6 +36,8 @@
     });
     const v = data.view || {}, scale = v.scale ?? 1, fit = v.fit ?? true, zoom = v.magnifierZoom ?? 8;
     if (!number(scale, .00001, 8) || typeof fit !== 'boolean' || ![4, 8, 12].includes(zoom)) fail('项目显示设置无效。');
+    const snapEnabled = v.snapEnabled === undefined ? true : v.snapEnabled;
+    if (typeof snapEnabled !== 'boolean') fail('项目吸附设置无效。');
     const scrollLeft = v.scrollLeft ?? 0, scrollTop = v.scrollTop ?? 0;
     if (!number(scrollLeft, 0, 1000000) || !number(scrollTop, 0, 1000000)) fail('项目滚动位置无效。');
     const selected = v.selected ?? null, curveLabel = v.curveLabel ?? '';
@@ -60,7 +62,7 @@
       projectName: projectName.trim(),
       image: { filename: image.filename, width: image.width, height: image.height, dataUrl: image.dataUrl },
       calibration: { method: 'two_corners', xAxisMeaning: calibration.xAxisMeaning, anchors, activeAnchor }, points,
-      view: { scale, fit, scrollLeft, scrollTop, selected, curveLabel, magnifierZoom: zoom, pinnedLenses }
+      view: { scale, fit, scrollLeft, scrollTop, selected, curveLabel, magnifierZoom: zoom, snapEnabled, pinnedLenses }
     };
   }
   root.ROCProject = { validate };
