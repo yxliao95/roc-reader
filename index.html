@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>ROC Reader · 曲线读数工具</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23216a52'/%3E%3Cpath d='M7 6v20h19M8 23l5-12 7-4 6-1' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="math.js"></script>
+  <script defer src="project.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header class="header">
+  <a class="brand" href="./index.html" aria-label="ROC Reader 首页"><span class="brand-icon"><svg viewBox="0 0 28 28" fill="none"><path d="M5 4v19h19M6 21l4-9 5-5 9-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>ROC <b>Reader</b><small>曲线读数工具</small></span></a>
+  <div class="header-right"><span class="local-badge"><i></i> 本地处理 · 无需上传</span><button id="saveProjectButton" class="secondary compact" disabled>保存项目</button><button id="loadProjectButton" class="secondary compact">加载项目</button><input id="projectInput" class="visually-hidden" type="file" accept=".roc.json,.json,application/json"><button id="helpButton" class="text-button">使用说明</button></div>
+</header>
+<main>
+  <div class="page-title"><div class="project-title-block"><input id="projectName" class="editable-project-title" type="text" value="默认工作1" maxlength="80" aria-label="项目名称" title="点击修改项目名称" autocomplete="off" spellcheck="false"></div><button id="demoButton" class="secondary">试用示例 <span aria-hidden="true">↗</span></button></div>
+  <div class="workspace">
+    <aside class="sidebar">
+      <section class="panel import-panel"><h2><span class="step-number">01</span> 导入图片 <span id="fileState" class="small-status">待导入</span></h2>
+        <label class="upload-box" id="uploadBox" for="fileInput"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><strong id="uploadTitle">选择或拖入 ROC 图片</strong><span>也可直接粘贴截图</span><small>PNG / JPG / SVG / WebP / BMP / GIF<br>AVIF / TIFF / HEIC 等</small></label>
+        <input id="fileInput" type="file" accept="image/*,.tif,.tiff,.heic,.heif,.avif,.ico" class="visually-hidden">
+        <p id="imageMeta" class="muted file-meta">图片仅在当前浏览器中处理。</p>
+      </section>
+      <section class="panel calibration-panel"><h2><span class="step-number">02</span> 校准坐标 <span id="calibrationState" class="small-status">未校准</span></h2>
+        <div class="field"><label for="xMeaning">图片横轴表示</label><select id="xMeaning"><option value="fpr">1 − 特异度（假阳性率）</option><option value="specificity">特异度（Specificity）</option></select></div>
+        <p class="calibration-intro">只需点击两个角点：<br>左下角 (0,0)，右上角 (1,1)。</p>
+        <div class="anchor-head"><span>角点</span><span>固定坐标</span><span>位置</span></div>
+        <div id="anchorRows"></div>
+        <button id="calibrateButton" class="primary full" disabled>开始校准 · 点击左下角和右上角</button>
+        <p id="calibrationHint" class="muted calibration-hint">选完两点后自动绘制坐标矩形和对角线。</p>
+      </section>
+      <div class="side-note"><span aria-hidden="true">⌖</span><p>读数来自图片坐标。放大后选点，可以减少鼠标定位误差。</p></div>
+    </aside>
+    <section class="main-column">
+      <section class="panel viewer-panel">
+        <div class="viewer-toolbar"><div class="viewer-title"><span class="step-number">03</span><h2>曲线工作区</h2><span id="modeBadge" class="mode-badge">等待图片</span></div><div class="zoom-tools"><button id="magnifierButton" class="magnifier-button" aria-label="添加固定放大镜" aria-pressed="false" disabled><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.6"/><path d="m12 12 5 5M5 8h6M8 5v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>固定放大镜</button><select id="magnifierZoom" aria-label="放大镜倍数" title="跟随镜和固定镜的原图像素放大倍数" disabled><option value="4">4×</option><option value="8" selected>8×</option><option value="12">12×</option></select><span class="tool-divider"></span><button id="zoomOut" aria-label="缩小图片" title="缩小" disabled>−</button><span id="zoomLabel">—</span><button id="zoomIn" aria-label="放大图片" title="放大" disabled>＋</button><span class="tool-divider"></span><button id="fitButton" disabled>适应</button></div></div>
+        <div id="instruction" class="instruction"><span class="instruction-dot"></span><span id="instructionText">从左侧导入图片，或点击「试用示例」开始。</span></div>
+        <div id="viewerStage" class="viewer-stage"><div id="viewport" class="viewport">
+          <div id="emptyState" class="empty-state"><div class="empty-art"><svg viewBox="0 0 240 150" fill="none" aria-hidden="true"><path d="M30 20v105h180" stroke="#b2c6c0" stroke-width="1.6"/><path d="m30 125 180-105" stroke="#d3dfdb" stroke-width="1.5" stroke-dasharray="5 6"/><path d="M30 125 45 77 67 50 99 32 150 23 210 20" stroke="#3e8b75" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M99 19v27M86 32h26" stroke="#276b59" stroke-width="1.4"/><circle cx="99" cy="32" r="5" fill="#f5faf7" stroke="#276b59" stroke-width="2"/></svg></div><h3>从一张 ROC 图开始</h3><p>支持论文截图、扫描图和常见图片格式</p><button class="primary" id="emptyImport">选择图片</button><span class="empty-foot">拖放文件到此处，或按 Ctrl / ⌘ + V 粘贴</span></div>
+          <div id="imageSurface" class="image-surface" hidden><img id="rocImage" alt="导入的 ROC 曲线图" draggable="false"><canvas id="overlay" tabindex="0" aria-label="ROC 图片选点区，鼠标点击选点；方向键微调十字线，Enter 记录，Escape 取消校准"></canvas></div>
+        </div>
+        <template id="pinnedLensTemplate"><div class="pinned-lens" role="region"><div class="pinned-lens-header" title="拖动调整固定镜位置"><strong class="pinned-lens-title">固定放大镜</strong><button class="close-pinned-lens" aria-label="关闭固定放大镜" title="关闭固定放大镜">×</button></div><canvas class="pinned-lens-canvas" width="192" height="192" aria-label="固定位置的放大图像"></canvas><span class="pinned-lens-caption"></span><button class="lens-resize-handle" aria-label="调整固定镜大小" title="拖动调整大小，方向键也可调整">◢</button></div></template></div>
+        <div class="viewer-footer"><span id="positionLabel">图像坐标 —</span><span>滚动查看 · Ctrl / ⌘ + 滚轮缩放 · 方向键微调</span></div>
+      </section>
+      <section class="readout-panel" aria-label="当前点读数"><div class="readout-heading"><span class="live-dot"></span><div><h2 id="readoutTitle">当前读数</h2><p id="readoutHint">完成校准后，移动鼠标预览</p></div></div><div class="metric"><span>灵敏度 <small>Sensitivity</small></span><strong id="sensitivityValue">—<small>%</small></strong></div><div class="metric"><span>特异度 <small>Specificity</small></span><strong id="specificityValue">—<small>%</small></strong></div><div class="fpr-metric"><span>假阳性率</span><strong id="fprValue">—</strong><small>1 − 特异度</small></div></section>
+      <section class="panel records-panel"><div class="records-header"><div><h2>选点记录 <span id="recordCount" class="count">0</span></h2><p>点击曲线记录读数；可为不同曲线添加标签。</p></div><div class="record-actions"><button id="undoButton" class="text-button" disabled>撤销</button><button id="clearButton" class="text-button" disabled>清空</button><button id="exportButton" class="secondary compact" disabled>↓ 导出 CSV</button></div></div>
+        <div class="record-options"><label for="curveLabel">曲线标签</label><input id="curveLabel" placeholder="例如：模型 A" maxlength="80"><span>仅用于后续选点</span></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">点位</th><th scope="col">曲线标签</th><th scope="col">灵敏度</th><th scope="col">特异度</th><th scope="col">假阳性率</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead><tbody id="recordsBody"><tr class="empty-row"><td colspan="6">选中的点会保存在这里。</td></tr></tbody></table></div>
+        <div class="record-footnote">结果为图像读数估计值；无法仅凭 ROC 曲线反推对应的分类阈值。刷新或关闭页面前请保存项目或导出记录。</div>
+      </section>
+    </section>
+  </div>
+  <footer class="page-footer"><span>ROC Reader <span class="footer-separator">/</span> 本地曲线数字化</span><span>两点校准 · 原图像素定位 · CSV 导出</span></footer>
+</main>
+<div id="magnifier" class="magnifier" hidden><canvas id="magnifierCanvas" width="192" height="192"></canvas><span id="magnifierCaption">原图 8× · 中心为选点位置</span></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="helpDialog"><div class="dialog-heading"><h2>如何读取 ROC 曲线</h2><button id="closeHelp" class="icon-button" aria-label="关闭使用说明">×</button></div><ol><li><strong>导入图片。</strong>选择文件、拖放，或粘贴截图。TIFF、GIF、HEIC 等多帧文件读取第一帧／第一张图。</li><li><strong>确认坐标含义。</strong>横轴通常为「1 − 特异度」，也可能直接标为「特异度」；纵轴须为灵敏度／真阳性率。两点校准将左下角固定为 (0,0)、右上角固定为 (1,1)，百分数图对应 (0%,0%) 与 (100%,100%)。</li><li><strong>校准两个角点。</strong>点击「开始校准」，先选坐标系左下角 (0,0) 原点，再选右上角 (1,1) 的交点。没有上边框或右边框时，用对应的辅助虚线确定交点，勿点数字标签。两点选完后自动绘制矩形边框和从原点到右上角的对角线。</li><li><strong>使用两种放大镜。</strong>鼠标进入图片即自动显示跟随放大镜。点击工具栏「固定放大镜」，再点击图中需要观察的位置，每次可新增一个临时固定镜，支持同时放置多个；该次点击不计入校准或选点。固定镜实时显示所选区域，包括校准框、选点和鼠标辅助虚线。可在整个曲线工作区拖动标题栏移动镜框，拖动右下角调整大小，点击 × 单独关闭。再次使用按钮可在其他位置新增固定镜；各窗口独立编号、拖动、缩放和关闭，Esc 取消放置。4×、8×、12× 倍数对两种镜同时生效。</li><li><strong>点击曲线。</strong>移动鼠标预览，单击保存。使用局部放大镜和缩放工具定位。点击选点区后，方向键每次移动一个原图像素，Shift + 方向键移动十个像素，Enter 保存。</li><li><strong>保存和加载项目。</strong>点击页面上的项目标题可修改名称，默认“默认工作1”。页面顶部的「保存项目」会打开另存为窗口（浏览器支持时），可选择保存位置；默认文件名为“项目名.roc.json”。文件包含项目名称、图片、校准坐标、选点及读数、显示设置和所有固定镜状态。「加载项目」可恢复这些内容继续操作，图片已内嵌，无需另附原图。加载时根据保存的坐标重新计算读数。</li><li><strong>导出结果。</strong>CSV 包含图名、标签、原图像素位置、灵敏度、特异度、假阳性率及校准信息。导出前请检查坐标设置。</li></ol><p>两点校准适用于完整的 0–1（或 0–100%）水平、垂直线性坐标轴，不适用于截断轴、反向轴或旋转／斜切的图片。修改校准会按原图像素位置重新计算已有选点。</p><p>常见图片由浏览器解码，TIFF 和 HEIC/HEIF 使用随附的本地解码器。部分特殊编码、超大文件和损坏文件可能无法打开；可先转换为 PNG。SVG 以图片方式加载；需自带字体／图形资源。没有任何图片上传请求。</p><p class="muted">页面不自动识别曲线，也不从图片估算 AUC 或分类阈值。</p><button id="closeHelpBottom" class="primary full">开始使用</button></dialog>
+</body>
+</html>

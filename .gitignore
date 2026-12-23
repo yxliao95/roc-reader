@@ -1,0 +1,5 @@
+*.roc.json
+.DS_Store
+Thumbs.db
+agent_logs/
+work/
